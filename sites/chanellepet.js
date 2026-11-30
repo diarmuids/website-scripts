@@ -1,4 +1,4 @@
-// Last updated: 2026-11-30 15:05:22
+// Last updated: 2026-11-30 15:15:25
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2442,6 +2442,42 @@
   // Elsewhere the hearts just repaint, so a slider keeps its scroll position.
   if (isFavPage || isRecentPage) onFavouritesChange = () => refreshers.forEach((fn) => fn());
   window.addEventListener('storage', (e) => e.key === RECENT_KEY && refreshers.forEach((fn) => fn()));
+
+  // -------------------------------------------------------
+  // CONTACT FORM: MARKETING OPT-IN (Michaela's amend 8.3)
+  // -------------------------------------------------------
+  // The opt-in tick box (#contact-marketing, a native checkbox in the Contact form) only
+  // shows when the enquiry is "New trade account", and sends "Yes" when ticked, so the
+  // Basin email reads "Marketing-opt-in: Yes". Not connected to MailChimp yet: the team
+  // adds people once their trade account is open.
+  const optIn = document.getElementById('contact-marketing');
+  const enquiry = document.getElementById('contact-enquiry');
+  if (optIn) {
+    optIn.value = 'Yes';
+    const row = optIn.closest('.form_checkbox-field');
+    if (row && enquiry) {
+      const syncOptIn = () => {
+        const show = /new trade account/i.test(enquiry.value || '');
+        row.style.display = show ? '' : 'none';
+        if (!show) optIn.checked = false;
+      };
+      enquiry.addEventListener('change', syncOptIn);
+      syncOptIn();
+    }
+  }
+
+  // -------------------------------------------------------
+  // PRODUCT PAGE: SET-UP VIDEO BUTTON (Michaela's amend 4.2)
+  // -------------------------------------------------------
+  // "Watch the set-up video" (a button component in the product hero, its link bound to
+  // the product's Support Video field) is hidden when the product has no video, and opens
+  // the video in a new tab when it has one.
+  document.querySelectorAll('.section_product-hero .button-group a').forEach((a) => {
+    if (!/set-up video/i.test(a.textContent)) return;
+    const href = (a.getAttribute('href') || '').trim();
+    if (!href || href === '#') a.style.display = 'none';
+    else { a.target = '_blank'; a.rel = 'noopener'; }
+  });
 
   // -------------------------------------------------------
   // PRODUCT PAGE: DOWNLOAD IMAGE (Michaela's amend 4.3)
