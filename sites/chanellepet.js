@@ -1,4 +1,4 @@
-// Last updated: 2026-11-30 15:15:25
+// Last updated: 2026-11-30 15:19:53
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2442,6 +2442,114 @@
   // Elsewhere the hearts just repaint, so a slider keeps its scroll position.
   if (isFavPage || isRecentPage) onFavouritesChange = () => refreshers.forEach((fn) => fn());
   window.addEventListener('storage', (e) => e.key === RECENT_KEY && refreshers.forEach((fn) => fn()));
+
+  // -------------------------------------------------------
+  // HOME BANNER SLIDER (Michaela's amend 2.3)
+  // -------------------------------------------------------
+  // The rotating banner under the homepage hero is a Banners CMS list inside
+  // .banner_slider[data-banner-slider]. Slides outside their "Show from"/"Show until"
+  // dates are dropped; a slide with an image shows only the image (it is a full advert),
+  // using the mobile image on phones when there is one. With two or more slides this adds
+  // dots, prev/next arrows, swipe and a 6-second autoplay (paused on hover/focus, when the
+  // tab is hidden, and off for reduced motion). Dot and arrow styles are in the global styles embed.
+  const BANNER_CHEVRON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M169.4 374.6c12.5 12.5 32.8 12.5 45.3 0l160-160c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L192 306.7 54.6 169.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l160 160z"/></svg>';
+  document.querySelectorAll('[data-banner-slider]').forEach((slider) => {
+    const section = slider.closest('.section_home-banner') || slider;
+    const now = Date.now();
+    const dateOf = (el) => {
+      const t = (el?.textContent || '').trim();
+      if (!t || el.classList.contains('w-dyn-bind-empty')) return null;
+      const d = new Date(t);
+      return isNaN(d) ? null : d.getTime();
+    };
+    const usable = (img) => img && !img.classList.contains('w-dyn-bind-empty') && (img.getAttribute('src') || '').trim();
+    slider.querySelectorAll('.w-dyn-item').forEach((item) => {
+      const from = dateOf(item.querySelector('[data-banner-from]'));
+      const until = dateOf(item.querySelector('[data-banner-until]'));
+      if ((from && from > now) || (until && until < now)) { item.remove(); return; }
+      const slide = item.querySelector('.banner_slide');
+      if (!slide) return;
+      let desk = slide.querySelector('img.banner_img:not(.is-mobile)');
+      let mob = slide.querySelector('img.banner_img.is-mobile');
+      if (desk && !usable(desk)) { desk.remove(); desk = null; }
+      if (mob && !usable(mob)) { mob.remove(); mob = null; }
+      if (mob && desk) slide.classList.add('has-mobile');
+      else if (mob) mob.classList.remove('is-mobile');
+      if (desk || mob) {
+        const content = slide.querySelector('.banner_content');
+        if (content) content.style.display = 'none';
+      }
+    });
+    const list = slider.querySelector('.w-dyn-list');
+    const track = slider.querySelector('.w-dyn-items');
+    const slides = track ? [...track.children] : [];
+    if (!slides.length) { section.style.display = 'none'; return; }
+    if (slides.length < 2 || !list) return;
+
+    let index = 0;
+    const dots = document.createElement('div');
+    dots.className = 'banner_dots';
+    const dotEls = slides.map((_, i) => {
+      const d = document.createElement('button');
+      d.type = 'button';
+      d.className = 'banner_dot';
+      d.setAttribute('aria-label', `Show banner ${i + 1}`);
+      d.addEventListener('click', () => { go(i); restart(); });
+      dots.appendChild(d);
+      return d;
+    });
+    list.after(dots);
+    const arrow = (dir, label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `banner_arrow is-${dir}`;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = BANNER_CHEVRON;
+      b.addEventListener('click', () => { go(index + (dir === 'next' ? 1 : -1)); restart(); });
+      list.appendChild(b);
+    };
+    arrow('prev', 'Previous banner');
+    arrow('next', 'Next banner');
+
+    function go(i) {
+      index = (i + slides.length) % slides.length;
+      track.style.transform = `translateX(${-index * 100}%)`;
+      dotEls.forEach((d, n) => {
+        d.classList.toggle('is-active', n === index);
+        d.setAttribute('aria-current', n === index ? 'true' : 'false');
+      });
+      slides.forEach((s, n) => s.setAttribute('aria-hidden', n === index ? 'false' : 'true'));
+    }
+    go(0);
+
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let timer = null;
+    let paused = false;
+    const stop = () => { clearInterval(timer); timer = null; };
+    const start = () => {
+      if (reduce || paused || document.hidden || timer) return;
+      timer = setInterval(() => go(index + 1), 6000);
+    };
+    function restart() { stop(); start(); }
+    slider.addEventListener('mouseenter', () => { paused = true; stop(); });
+    slider.addEventListener('mouseleave', () => { paused = false; start(); });
+    slider.addEventListener('focusin', () => { paused = true; stop(); });
+    slider.addEventListener('focusout', () => { if (!slider.contains(document.activeElement)) { paused = false; start(); } });
+    document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
+    start();
+
+    // Swipe on touch screens (40px threshold); a swipe cancels the link click.
+    let startX = null;
+    let swiped = false;
+    list.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { startX = e.clientX; swiped = false; } });
+    list.addEventListener('pointerup', (e) => {
+      if (startX === null) return;
+      const dx = e.clientX - startX;
+      startX = null;
+      if (Math.abs(dx) >= 40) { swiped = true; go(index + (dx < 0 ? 1 : -1)); restart(); }
+    });
+    list.addEventListener('click', (e) => { if (swiped) { e.preventDefault(); swiped = false; } }, true);
+  });
 
   // -------------------------------------------------------
   // CONTACT FORM: MARKETING OPT-IN (Michaela's amend 8.3)
