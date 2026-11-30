@@ -1,4 +1,4 @@
-// Last updated: 2026-11-30 14:59:33
+// Last updated: 2026-11-30 15:05:22
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2447,8 +2447,8 @@
   // PRODUCT PAGE: DOWNLOAD IMAGE (Michaela's amend 4.3)
   // -------------------------------------------------------
   // The "Download image" button ([data-download-image], a Webflow element in the product
-  // hero image card) saves the full-size main image, named by product code (the CDN file
-  // name, e.g. RF0056.jpeg). Hidden when the product has no image. The image is fetched
+  // hero image card) saves the full-size main image, named by product code then slug
+  // (e.g. EP4016_10-eirpet-twist-sticks-5.jpeg). Hidden when the product has no image. The image is fetched
   // as a blob because a cross-origin <a download> would just open it in a new tab.
   const dlButton = document.querySelector('[data-download-image]');
   if (dlButton) {
@@ -2456,7 +2456,12 @@
     const src = img && !img.classList.contains('w-dyn-bind-empty') && img.getAttribute('src');
     if (!src) dlButton.style.display = 'none';
     else {
-      const fileName = decodeURIComponent(src.split('?')[0].split('/').pop()).replace(/^[0-9a-f]{24}_/, '');
+      const cdnName = decodeURIComponent(src.split('?')[0].split('/').pop()).replace(/^[0-9a-f]{24}_/, '');
+      const ext = (cdnName.match(/\.[a-z0-9]+$/i) || ['.jpg'])[0].toLowerCase();
+      const code = (document.querySelector('.product-hero_sku')?.textContent || '').trim()
+        || cdnName.replace(/\.[a-z0-9]+$/i, '');
+      const slug = location.pathname.split('/').filter(Boolean).pop() || '';
+      const fileName = [code, slug].filter(Boolean).join('_').replace(/[^\w.-]+/g, '-') + ext;
       const label = dlButton.lastElementChild;
       const run = async () => {
         if (dlButton.dataset.busy) return;
