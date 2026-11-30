@@ -1,4 +1,4 @@
-// Last updated: 2026-11-25 16:10:27
+// Last updated: 2026-11-30 14:59:33
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2442,4 +2442,42 @@
   // Elsewhere the hearts just repaint, so a slider keeps its scroll position.
   if (isFavPage || isRecentPage) onFavouritesChange = () => refreshers.forEach((fn) => fn());
   window.addEventListener('storage', (e) => e.key === RECENT_KEY && refreshers.forEach((fn) => fn()));
+
+  // -------------------------------------------------------
+  // PRODUCT PAGE: DOWNLOAD IMAGE (Michaela's amend 4.3)
+  // -------------------------------------------------------
+  // The "Download image" button ([data-download-image], a Webflow element in the product
+  // hero image card) saves the full-size main image, named by product code (the CDN file
+  // name, e.g. RF0056.jpeg). Hidden when the product has no image. The image is fetched
+  // as a blob because a cross-origin <a download> would just open it in a new tab.
+  const dlButton = document.querySelector('[data-download-image]');
+  if (dlButton) {
+    const img = dlButton.closest('.product-hero_image-card')?.querySelector('img.product-hero_image');
+    const src = img && !img.classList.contains('w-dyn-bind-empty') && img.getAttribute('src');
+    if (!src) dlButton.style.display = 'none';
+    else {
+      const fileName = decodeURIComponent(src.split('?')[0].split('/').pop()).replace(/^[0-9a-f]{24}_/, '');
+      const label = dlButton.lastElementChild;
+      const run = async () => {
+        if (dlButton.dataset.busy) return;
+        dlButton.dataset.busy = '1';
+        const text = label?.textContent;
+        if (label) label.textContent = 'Downloading…';
+        try {
+          const res = await fetch(src, { mode: 'cors' });
+          if (!res.ok) throw new Error(res.status);
+          saveBlob(await res.blob(), fileName);
+        } catch (e) {
+          window.open(src, '_blank', 'noopener'); // fall back to opening the image
+        } finally {
+          if (label) label.textContent = text;
+          delete dlButton.dataset.busy;
+        }
+      };
+      dlButton.addEventListener('click', (e) => { e.preventDefault(); run(); });
+      dlButton.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(); }
+      });
+    }
+  }
 })();
