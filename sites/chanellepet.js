@@ -1,4 +1,4 @@
-// Last updated: 2026-12-01 13:51:16
+// Last updated: 2026-12-01 13:51:34
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2145,10 +2145,6 @@
       return;
     }
     if (e.target.closest('[data-search-submit]')) submitSearch();
-  });
-  document.addEventListener('keydown', (e) => {
-    const toggle = e.target.closest?.('[data-search-toggle]');
-    if (toggle && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle.click(); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.matches('[data-search-input]')) {
