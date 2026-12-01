@@ -1,4 +1,4 @@
-// Last updated: 2026-11-30 15:19:53
+// Last updated: 2026-12-01 13:50:50
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -1998,12 +1998,28 @@
     });
   }
 
-  // Contact: "Message us" links point at /contact#message; give the form that id.
+  // Contact: "Message us" links point at /contact#message; give the form card (heading
+  // included) that id, and scroll to it clear of the fixed nav, with a little breathing room.
   if (location.pathname.startsWith('/contact')) {
-    const formBlock = document.querySelector('.w-form');
-    if (formBlock && !document.getElementById('message')) {
-      formBlock.id = 'message';
-      if (location.hash === '#message') window.addEventListener('load', () => formBlock.scrollIntoView({ block: 'start' }));
+    const formCard = document.querySelector('.contact_form-card') || document.querySelector('.w-form');
+    if (formCard && !document.getElementById('message')) {
+      formCard.id = 'message';
+      const navOffset = () => (document.querySelector('.nav_component')?.offsetHeight || 80) + 24;
+      formCard.style.scrollMarginTop = navOffset() + 'px';
+      const goToForm = (smooth) => {
+        const top = formCard.getBoundingClientRect().top + window.scrollY - navOffset();
+        if (typeof lenis !== 'undefined' && lenis && typeof lenis.scrollTo === 'function') lenis.scrollTo(top, { immediate: !smooth });
+        else window.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+      };
+      if (location.hash === '#message') window.addEventListener('load', () => goToForm(false));
+      // "Message us" clicked while already on Contact.
+      document.addEventListener('click', (e) => {
+        const a = e.target.closest('a[href$="#message"]');
+        if (!a || new URL(a.href, location.href).pathname !== location.pathname) return;
+        e.preventDefault();
+        history.replaceState(null, '', '#message');
+        goToForm(true);
+      });
     }
   }
 
