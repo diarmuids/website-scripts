@@ -1,4 +1,4 @@
-// Last updated: 2026-12-01 13:51:34
+// Last updated: 2026-12-01 14:02:55
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2121,9 +2121,10 @@
   function focusProductsSearch() {
     const input = productsSearch();
     if (!input) return false;
-    const top = input.getBoundingClientRect().top + window.scrollY - ((document.querySelector('.nav_component')?.offsetHeight || 80) + 24);
-    if (typeof lenis !== 'undefined' && lenis && typeof lenis.scrollTo === 'function') lenis.scrollTo(Math.max(0, top), { immediate: true });
-    else window.scrollTo({ top: Math.max(0, top) });
+    // Stay at the top of the page (heading and filters in view) with the cursor in the box.
+    input.setAttribute('autocomplete', 'off');
+    if (typeof lenis !== 'undefined' && lenis && typeof lenis.scrollTo === 'function') lenis.scrollTo(0, { immediate: true });
+    else window.scrollTo({ top: 0 });
     input.focus({ preventScroll: true });
     input.select?.();
     return true;
