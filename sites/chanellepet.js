@@ -1,4 +1,4 @@
-// Last updated: 2026-12-01 13:50:50
+// Last updated: 2026-12-01 13:51:16
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -2111,17 +2111,44 @@
   // NAV SEARCH
   // -------------------------------------------------------
 
+  // The nav search icon goes to All products with the cursor in its search box (on
+  // /products itself it just jumps to the box). A sessionStorage flag carries the focus
+  // across the page load so the URL stays clean for Finsweet's filter query.
   const panel = () => document.querySelector('.nav_search-panel');
+  const FOCUS_SEARCH_KEY = 'chanellepet-focus-search';
+  const productsSearch = () =>
+    location.pathname.replace(/\/$/, '') === '/products' ? document.querySelector('.filters_search-input') : null;
+  function focusProductsSearch() {
+    const input = productsSearch();
+    if (!input) return false;
+    const top = input.getBoundingClientRect().top + window.scrollY - ((document.querySelector('.nav_component')?.offsetHeight || 80) + 24);
+    if (typeof lenis !== 'undefined' && lenis && typeof lenis.scrollTo === 'function') lenis.scrollTo(Math.max(0, top), { immediate: true });
+    else window.scrollTo({ top: Math.max(0, top) });
+    input.focus({ preventScroll: true });
+    input.select?.();
+    return true;
+  }
+  try {
+    if (sessionStorage.getItem(FOCUS_SEARCH_KEY) && productsSearch()) {
+      sessionStorage.removeItem(FOCUS_SEARCH_KEY);
+      window.addEventListener('load', focusProductsSearch);
+      focusProductsSearch();
+    }
+  } catch (e) {}
   document.addEventListener('click', (e) => {
     const toggle = e.target.closest('[data-search-toggle]');
     if (toggle) {
-      const p = panel();
-      if (!p) return;
-      p.classList.toggle('is-open');
-      if (p.classList.contains('is-open')) p.querySelector('[data-search-input]')?.focus();
+      e.preventDefault();
+      if (focusProductsSearch()) return;
+      try { sessionStorage.setItem(FOCUS_SEARCH_KEY, '1'); } catch (err) {}
+      location.href = '/products';
       return;
     }
     if (e.target.closest('[data-search-submit]')) submitSearch();
+  });
+  document.addEventListener('keydown', (e) => {
+    const toggle = e.target.closest?.('[data-search-toggle]');
+    if (toggle && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle.click(); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.matches('[data-search-input]')) {
