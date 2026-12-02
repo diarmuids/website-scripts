@@ -1,4 +1,6 @@
-// Last updated: 2026-09-30 16:13:37
+// Last updated: 2026-12-02 18:50:02
+
+// Last updated: 2026-09-10 15:18:50
 
 function sentenceCaseSidebarLabel(value) {
   const lowerCaseLabel = String(value || '').trim().toLowerCase();
@@ -1971,6 +1973,9 @@ function generateDiseaseDetailSchema() {
       : root.querySelectorAll?.('script[type="application/ld+json"]') || [];
 
     scripts.forEach(function (script) {
+    // Never remove this page's own schema (the observer below sees it being added).
+    if (script.id === 'disease-detail-schema') return;
+
     try {
       const existingSchema = JSON.parse(script.textContent);
       const graph = Array.isArray(existingSchema['@graph'])
