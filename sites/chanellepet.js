@@ -1,4 +1,4 @@
-// Last updated: 2026-12-02 11:00:50
+// Last updated: 2026-12-02 11:23:22
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -24,11 +24,14 @@
   // as grey placeholders and the count as "Loading products…" (html.cp-products-pending).
   if (isProductsPage) document.documentElement.classList.add('cp-products-pending');
   const productsReady = () => {
-    document.documentElement.classList.remove('cp-products-pending');
+    document.documentElement.classList.remove('cp-products-pending', 'cp-index-loading');
     document.querySelector('.section_products .filters_count')?.removeAttribute('data-cp-count');
   };
   let productIndex = null;
   if (useProductIndex) {
+    // The placeholders pulse while the index loads (not for Finsweet: List waits for
+    // running animations on its items before it renders).
+    document.documentElement.classList.add('cp-index-loading');
     productIndex = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('index timed out')), INDEX_TIMEOUT);
       fetch(indexFlag === 'fail' ? PRODUCTS_INDEX_URL.replace('products.json', 'no-such-file.json') : PRODUCTS_INDEX_URL)
@@ -1011,9 +1014,33 @@
     const items = (list.items && (list.items.value || list.items)) || [];
     paintOptionCounts(tallyProducts(items, (item, key) => item.fields?.[key]?.value));
     if (isProductsPage) {
-      // List filters the loaded items a moment later: wait until its count stops
-      // changing, so the placeholders never give way to "0 of 0" or the wrong cards.
+      // List filters the loaded items a moment later: wait until the cards showing
+      // match the URL's Pet/Category/Brand filters and the count has stopped changing,
+      // so the placeholders never give way to "0 of 0" or unfiltered cards.
       const results = document.querySelector('.section_products [fs-list-element="results-count"]');
+      const urlFilters = [...new URLSearchParams(location.search)]
+        .map(([key, raw]) => {
+          const match = /^(.+)_(contain|equal)$/.exec(key);
+          if (!match || match[1] === SEARCH_FIELD) return null;
+          let values;
+          try {
+            values = [].concat(JSON.parse(raw));
+          } catch (error) {
+            values = [raw];
+          }
+          return { field: match[1], op: match[2], values: values.map((v) => String(v).toLowerCase().trim()) };
+        })
+        .filter(Boolean);
+      const cardsMatch = () => {
+        const cards = [...document.querySelectorAll('.section_products [fs-list-element="list"] > .w-dyn-item')].filter((card) => card.style.display !== 'none');
+        if (!cards.length) return false;
+        return cards.every((card) =>
+          urlFilters.every(({ field, op, values }) => {
+            const value = (card.querySelector(`[fs-list-field="${CSS.escape(field)}"]`)?.textContent || '').toLowerCase().trim();
+            return values.some((v) => (op === 'contain' ? value.includes(v) : value === v));
+          }),
+        );
+      };
       let last = null;
       let stableSince = 0;
       const started = Date.now();
@@ -1021,7 +1048,10 @@
         const check = () => {
           const now = results ? results.textContent : '';
           if (now !== last) (last = now), (stableSince = Date.now());
-          if (Date.now() - stableSince >= 400 || Date.now() - started > 3000) resolve();
+          const stable = Date.now() - stableSince;
+          // No cards at all is only believed once the count has sat still a while.
+          const none = /^\s*0\s*$/.test(now);
+          if ((stable >= 300 && cardsMatch()) || (none && stable >= 1500) || Date.now() - started > 6000) resolve();
           else setTimeout(check, 50);
         };
         check();
@@ -2181,6 +2211,7 @@
 
     productIndex.then(start, (error) => {
       console.warn('Chanelle Pet: product index unavailable, Finsweet List takes over.', error);
+      document.documentElement.classList.remove('cp-index-loading');
       savedAttrs.forEach(([name, value]) => value !== null && listEl.setAttribute(name, value));
       if (tagsBox) {
         tagsBox.replaceChildren(...tagsSample);
