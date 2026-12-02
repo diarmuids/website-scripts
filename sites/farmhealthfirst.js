@@ -1,6 +1,4 @@
-// Last updated: 2026-12-02 18:50:02
-
-// Last updated: 2026-09-10 15:18:50
+// Last updated: 2026-12-02 18:50:15
 
 function sentenceCaseSidebarLabel(value) {
   const lowerCaseLabel = String(value || '').trim().toLowerCase();
