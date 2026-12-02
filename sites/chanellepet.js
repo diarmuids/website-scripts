@@ -1,4 +1,4 @@
-// Last updated: 2026-12-02 10:33:44
+// Last updated: 2026-12-02 11:00:50
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -7,6 +7,55 @@
   // Run once, even if the page includes the script twice (e.g. a loader plus a plain tag).
   if (window.chanellePetLoaded) return;
   window.chanellePetLoaded = true;
+
+  // Products (/products) runs from a prebuilt index of every product (a Cloudflare
+  // Worker rebuilt on each Webflow publish; workers/products-index), so ask for it
+  // first, before anything else on the page. The PRODUCT INDEX section further down
+  // draws the list from it; if it fails or takes over INDEX_TIMEOUT, Finsweet List
+  // takes over as before. Test flags: ?cp_index=off (Finsweet only), ?cp_index=fail
+  // (a bad index URL), ?cp_index=slow (the index arrives after the timeout).
+  const PRODUCTS_INDEX_URL = 'https://chanellepet-products.diarmuids.workers.dev/products.json';
+  const INDEX_TIMEOUT = 4000;
+  const indexFlag = new URLSearchParams(location.search).get('cp_index');
+  const isProductsPage =
+    location.pathname.replace(/\/$/, '') === '/products' && Boolean(document.querySelector('.section_products [fs-list-element="list"]'));
+  const useProductIndex = isProductsPage && indexFlag !== 'off';
+  // Until the list is drawn (index or Finsweet), the page's head code shows the cards
+  // as grey placeholders and the count as "Loading products…" (html.cp-products-pending).
+  if (isProductsPage) document.documentElement.classList.add('cp-products-pending');
+  const productsReady = () => {
+    document.documentElement.classList.remove('cp-products-pending');
+    document.querySelector('.section_products .filters_count')?.removeAttribute('data-cp-count');
+  };
+  let productIndex = null;
+  if (useProductIndex) {
+    productIndex = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('index timed out')), INDEX_TIMEOUT);
+      fetch(indexFlag === 'fail' ? PRODUCTS_INDEX_URL.replace('products.json', 'no-such-file.json') : PRODUCTS_INDEX_URL)
+        .then((response) => {
+          if (!response.ok) throw new Error(`index HTTP ${response.status}`);
+          return response.json();
+        })
+        .then((data) => {
+          if (!data || !Array.isArray(data.items) || !data.items.length) throw new Error('index empty');
+          const done = () => {
+            clearTimeout(timer);
+            resolve(data);
+          };
+          if (indexFlag === 'slow') setTimeout(done, INDEX_TIMEOUT + 1500);
+          else done();
+        })
+        .catch((error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+    });
+    productIndex.catch(() => {});
+    // Fuzzy search: the same library (fuzzysort) Finsweet List uses for fs-list-fuzzy.
+    const fuzzy = document.createElement('script');
+    fuzzy.src = 'https://cdn.jsdelivr.net/npm/fuzzysort@3.1.0/fuzzysort.min.js';
+    document.head.appendChild(fuzzy);
+  }
 
   // CMS card links: the API can't set "current item" links, so cards link to the
   // template root (/product or /brands) and carry the item slug as their id.
@@ -71,6 +120,8 @@
     .nav_menu-button.w--open { background-color: var(--colors--pink); }
     .fav-button { position: absolute; z-index: 3; top: .75rem; right: .75rem; width: 2.5rem; height: 2.5rem; padding: .6rem; border: 0; border-radius: var(--radius--radius-circle); background: var(--colors--white); color: var(--colors--dark-gray); box-shadow: 0 2px 8px rgba(15, 23, 42, .12); cursor: pointer; transition: transform .2s, color .2s; }
     .product-card_image-wrap { position: relative; }
+    /* Products (index cards): grey behind a card image until it has loaded. */
+    .product-card_image-wrap.is-img-pending { background-color: var(--colors--navy-tint); }
     .product-card_badge { position: absolute; z-index: 2; top: 1rem; left: .75rem; display: inline-flex; align-items: center; gap: .35rem; height: 2rem; padding: 0 .75rem; border-radius: var(--radius--radius-circle); background: var(--colors--pink); color: var(--colors--white); font-size: .8125rem; font-weight: 600; line-height: 1; white-space: nowrap; box-shadow: 0 2px 8px rgba(15, 23, 42, .12); }
     /* Dropdown Clear: always shown, greyed and inert until something is ticked. */
     .filters_dropdown-search::-webkit-search-cancel-button { display: none; }
@@ -909,6 +960,116 @@
     });
   }
 
+  // Per-option totals: { pet: Map('|dog|' => 1759), category: Map, brand: Map('trixie' => 621) },
+  // keyed like the checkboxes' fs-list-value (lower case). `get(item, key)` reads a field.
+  function tallyProducts(items, get) {
+    const tally = { pet: new Map(), category: new Map(), brand: new Map() };
+    items.forEach((item) => {
+      Object.keys(tally).forEach((key) => {
+        const raw = String(get(item, key) ?? '').toLowerCase();
+        const values = key === 'brand' ? [raw.trim()] : raw.split('|').filter(Boolean).map((v) => `|${v}|`);
+        values.forEach((v) => v && tally[key].set(v, (tally[key].get(v) || 0) + 1));
+      });
+    });
+    return tally;
+  }
+  function paintOptionCounts(tally) {
+    document.querySelectorAll('.filters_dropdown[fs-list-field]').forEach((dropdown) => {
+      const counts = tally[dropdown.getAttribute('fs-list-field')];
+      if (!counts) return;
+      dropdown.querySelectorAll('.filters_checkbox').forEach((row) => {
+        const value = (row.querySelector('input')?.getAttribute('fs-list-value') || '').toLowerCase().trim();
+        if (!value) return;
+        let badge = row.querySelector('.filters_checkbox-count');
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'filters_checkbox-count';
+          badge.style.cssText = 'margin-left:auto;padding-left:.75rem;font-size:.8125rem;color:var(--colors--dark-gray-50);font-variant-numeric:tabular-nums;';
+          row.appendChild(badge);
+        }
+        badge.textContent = (counts.get(value) || 0).toLocaleString('en-IE');
+        // Product support: only offer categories that have set-up videos.
+        if (isSupportPage && !counts.get(value)) {
+          const item = row.closest('.w-dyn-item') || row;
+          item.style.display = 'none';
+          item.dataset.supportHidden = 'true';
+        }
+      });
+    });
+  }
+  // Finsweet List is ready (every page loaded): option counts, then the page's loading
+  // state ends. Used on /product-support, and on /products when the index isn't available.
+  async function onFinsweetLists(lists) {
+    const list = lists && lists[0];
+    if (!list) return;
+    try {
+      // Capped, so a stuck page fetch can't keep Products in its loading state.
+      await Promise.race([list.loadingPaginatedItems, new Promise((resolve) => setTimeout(resolve, 15000))]);
+    } catch (error) {
+      // Counts use whatever loaded.
+    }
+    const items = (list.items && (list.items.value || list.items)) || [];
+    paintOptionCounts(tallyProducts(items, (item, key) => item.fields?.[key]?.value));
+    if (isProductsPage) {
+      // List filters the loaded items a moment later: wait until its count stops
+      // changing, so the placeholders never give way to "0 of 0" or the wrong cards.
+      const results = document.querySelector('.section_products [fs-list-element="results-count"]');
+      let last = null;
+      let stableSince = 0;
+      const started = Date.now();
+      await new Promise((resolve) => {
+        const check = () => {
+          const now = results ? results.textContent : '';
+          if (now !== last) (last = now), (stableSince = Date.now());
+          if (Date.now() - stableSince >= 400 || Date.now() - started > 3000) resolve();
+          else setTimeout(check, 50);
+        };
+        check();
+      });
+      productsReady();
+    }
+    // Filters restored from the URL (a reload, or a ?pet=dog link) are ticked by
+    // now: light up the counts, Clear all and chips straight away.
+    setTimeout(() => document.dispatchEvent(new Event('cp:filters-ready')), 0);
+  }
+
+  // While Products loads, the count reads "Loading products…" (head code). When the
+  // URL is one Pet, Category or Brand (or no filter), the last index load's totals,
+  // saved on this device, give the real count straight away, and only that many
+  // placeholder cards show.
+  const COUNTS_KEY = 'chanellePetProductCounts';
+  function showPendingCount() {
+    let saved;
+    try {
+      saved = JSON.parse(localStorage.getItem(COUNTS_KEY));
+    } catch (error) {
+      saved = null;
+    }
+    if (!saved || !saved.total) return;
+    const filters = [...new URLSearchParams(location.search)].filter(([key]) => /_(contain|equal)$/.test(key));
+    let n = null;
+    if (!filters.length) n = saved.total;
+    else if (filters.length === 1) {
+      const [key, raw] = filters[0];
+      const field = key.replace(/_(contain|equal)$/, '');
+      let values;
+      try {
+        values = [].concat(JSON.parse(raw));
+      } catch (error) {
+        values = [raw];
+      }
+      if (values.length === 1 && saved[field]) n = saved[field][String(values[0]).toLowerCase().trim()] ?? null;
+    }
+    if (!n) return;
+    const shown = Math.min(n, PAGE_SIZE);
+    document.querySelector('.section_products .filters_count')?.setAttribute('data-cp-count', `Showing ${shown.toLocaleString('en-IE')} of ${n.toLocaleString('en-IE')} products`);
+    const style = document.createElement('style');
+    style.textContent = `html.cp-products-pending .section_products .product_list > .w-dyn-item:nth-child(n+${shown + 1}) { display: none; }`;
+    document.head.appendChild(style);
+  }
+  // Products per "Load more" (the page's own Collection List page size).
+  const PAGE_SIZE = document.querySelectorAll('.section_products .product_list > .w-dyn-item').length || 48;
+
   // -------------------------------------------------------
   // PRODUCT SUPPORT PAGE (/product-support, section[data-product-support])
   // -------------------------------------------------------
@@ -966,56 +1127,12 @@
     addMissingCategories();
     addFilterAttributes();
     rewriteFilterParams();
+    if (isProductsPage) showPendingCount();
     // Each Pet, Category and Brand option shows how many products it has in total
     // (as if it were the only filter), counted once from every item Finsweet loads.
     // Totals don't change as other filters are ticked.
     window.FinsweetAttributes = window.FinsweetAttributes || [];
-    window.FinsweetAttributes.push([
-      'list',
-      async (lists) => {
-        const list = lists && lists[0];
-        if (!list) return;
-        try {
-          await list.loadingPaginatedItems;
-        } catch (error) {
-          // Counts use whatever loaded.
-        }
-        const items = (list.items && (list.items.value || list.items)) || [];
-        const tally = { pet: new Map(), category: new Map(), brand: new Map() };
-        items.forEach((item) => {
-          Object.keys(tally).forEach((key) => {
-            const raw = String(item.fields?.[key]?.value ?? '').toLowerCase();
-            const values = key === 'brand' ? [raw.trim()] : raw.split('|').filter(Boolean).map((v) => `|${v}|`);
-            values.forEach((v) => v && tally[key].set(v, (tally[key].get(v) || 0) + 1));
-          });
-        });
-        document.querySelectorAll('.filters_dropdown[fs-list-field]').forEach((dropdown) => {
-          const counts = tally[dropdown.getAttribute('fs-list-field')];
-          if (!counts) return;
-          dropdown.querySelectorAll('.filters_checkbox').forEach((row) => {
-            const value = (row.querySelector('input')?.getAttribute('fs-list-value') || '').toLowerCase().trim();
-            if (!value) return;
-            let badge = row.querySelector('.filters_checkbox-count');
-            if (!badge) {
-              badge = document.createElement('span');
-              badge.className = 'filters_checkbox-count';
-              badge.style.cssText = 'margin-left:auto;padding-left:.75rem;font-size:.8125rem;color:var(--colors--dark-gray-50);font-variant-numeric:tabular-nums;';
-              row.appendChild(badge);
-            }
-            badge.textContent = (counts.get(value) || 0).toLocaleString('en-IE');
-            // Product support: only offer categories that have set-up videos.
-            if (isSupportPage && !counts.get(value)) {
-              const item = row.closest('.w-dyn-item') || row;
-              item.style.display = 'none';
-              item.dataset.supportHidden = 'true';
-            }
-          });
-        });
-        // Filters restored from the URL (a reload, or a ?pet=dog link) are ticked by
-        // now: light up the counts, Clear all and chips straight away.
-        setTimeout(() => document.dispatchEvent(new Event('cp:filters-ready')), 0);
-      },
-    ]);
+    window.FinsweetAttributes.push(['list', onFinsweetLists]);
 
     // Under "Load more": "Showing 24 of 850 products", copied from the filter bar's
     // live Finsweet counts, and the button says how many the next click adds.
@@ -1102,7 +1219,9 @@
         if (sortDropdown.open && canHover) (sortOptions.find((o) => o.classList.contains('is-active')) || sortOptions[0])?.focus({ preventScroll: true });
       });
       // Finsweet keeps the sort in the URL (e.g. ?…_sort=name-asc); restore it.
-      const urlSort = [...new URLSearchParams(location.search)].find(([key]) => /sort/i.test(key))?.[1];
+      // Finsweet writes it as ?sort_<field>=<asc|desc>, the select's values are <field>-<dir>.
+      const sortParam = [...new URLSearchParams(location.search)].find(([key]) => /sort/i.test(key));
+      const urlSort = sortParam && (/^sort_/.test(sortParam[0]) ? `${sortParam[0].slice(5)}-${sortParam[1]}` : sortParam[1]);
       if (urlSort && sortOptions.some((option) => option.dataset.sort === urlSort)) {
         sortSelect.value = urlSort;
       } else {
@@ -2024,6 +2143,320 @@
         tagsMore.focus();
       }
     });
+  }
+
+  // -------------------------------------------------------
+  // PRODUCT INDEX (/products)
+  // -------------------------------------------------------
+
+  // The whole range comes from the index fetched at the top of this file, so filters,
+  // search, sort and counts are instant instead of waiting for Finsweet to load all
+  // ~49 pages. The page's own controls are kept and behave as they did with Finsweet:
+  // the same dropdowns, chips, Clear all, option counts, sort, fuzzy search (fuzzysort,
+  // threshold 35, on name, brand and SKU), "Load more" 48 at a time, and the same
+  // URL parameters (?pet_contain=["|dog|"]&sort_name=asc…). Cards are the index's
+  // copy of the published card HTML, so hearts and links are added as for CMS cards.
+  // Finsweet loads after this script: the list loses its fs-list attributes here so
+  // List never starts on it, and gets them back if the index fails (Finsweet fallback).
+  if (useProductIndex) startProductIndex();
+
+  function startProductIndex() {
+    const section = document.querySelector('.section_products');
+    const listEl = section.querySelector('[fs-list-element="list"]');
+    const LIST_ATTRS = ['fs-list-element', 'fs-list-load', 'fs-list-showquery'];
+    const savedAttrs = LIST_ATTRS.map((name) => [name, listEl.getAttribute(name)]);
+    LIST_ATTRS.forEach((name) => listEl.removeAttribute(name));
+    // Webflow's prerender of ?…_page=2 is only useful to Finsweet.
+    section.querySelector('.pagination_component link[rel="prerender"]')?.remove();
+
+    // Chips: Finsweet's tag template, filled from the ticked boxes and the search.
+    const tagsBox = section.querySelector('.filters_tags');
+    const tagTemplate = tagsBox?.querySelector('.filters_tag')?.cloneNode(true);
+    const tagsAnchor = tagsBox?.nextSibling || null;
+    const tagsParent = tagsBox?.parentElement;
+    const tagSources = new Map();
+    // The sample chip in the Designer stays off the page until a filter is on.
+    const tagsSample = tagsBox ? [...tagsBox.childNodes] : [];
+    tagsBox?.remove();
+
+    productIndex.then(start, (error) => {
+      console.warn('Chanelle Pet: product index unavailable, Finsweet List takes over.', error);
+      savedAttrs.forEach(([name, value]) => value !== null && listEl.setAttribute(name, value));
+      if (tagsBox) {
+        tagsBox.replaceChildren(...tagsSample);
+        tagsParent.insertBefore(tagsBox, tagsAnchor && tagsAnchor.parentNode === tagsParent ? tagsAnchor : null);
+      }
+      startFinsweetLate();
+    });
+
+    // Finsweet may not have loaded yet (then it starts on the restored list by itself)
+    // or may already have run without a list (then its List module is restarted).
+    function startFinsweetLate() {
+      const begun = Boolean(window.FinsweetAttributes?.modules?.list);
+      if (!begun) {
+        // Not loaded yet: it will find the list. If it never comes, stop the loading state.
+        setTimeout(() => {
+          if (!window.FinsweetAttributes?.modules?.list) productsReady();
+        }, 15000);
+        return;
+      }
+      let tries = 0;
+      const restart = () => {
+        const list = window.FinsweetAttributes?.modules?.list;
+        if (typeof list?.restart === 'function') {
+          Promise.resolve(list.restart())
+            .then(onFinsweetLists)
+            .catch(productsReady);
+        } else if (++tries < 150) setTimeout(restart, 100);
+        else productsReady();
+      };
+      restart();
+    }
+
+    function start(data) {
+      const searchInput = section.querySelector('.filters_search-input');
+      const sortSelect = section.querySelector('.filters_sort-select');
+      const visibleEl = section.querySelector('.filters_count [fs-list-element="visible-count"]');
+      const resultsEl = section.querySelector('.filters_count [fs-list-element="results-count"]');
+      const nextButton = section.querySelector('.pagination_component .w-pagination-next');
+      const listWrap = listEl.parentElement;
+      // Finsweet shows the list's Empty State when nothing matches; Webflow doesn't
+      // publish it while the list has items, so it is built here with the same content.
+      let emptyEl = listWrap.querySelector('.w-dyn-empty');
+      if (!emptyEl) {
+        emptyEl = document.createElement('div');
+        emptyEl.className = 'product-list_empty w-dyn-empty';
+        emptyEl.innerHTML =
+          '<div class="products_empty"><strong>No products match those filters</strong>.<br><br>Try removing a filter or searching by SKU. <br><br>' +
+          'Can\'t find something? Call us (<a href="tel:091-870188" class="text-style-link">091-870188</a>) or <a href="/contact" class="text-style-link">message us</a> we\'ll check for you.</div>';
+        listEl.after(emptyEl);
+      }
+      emptyEl.style.display = 'none';
+
+      // Number fields sort as numbers (fs-list-fieldtype="number" on the cards).
+      const numberFields = new Set(
+        [...listEl.querySelectorAll('[fs-list-fieldtype="number"][fs-list-field]')].map((el) => el.getAttribute('fs-list-field')),
+      );
+      const products = data.items.map((item, index) => ({ ...item, order: index, el: null, prepared: {} }));
+      const lower = (product, key) => String(product.fields[key] ?? '').toLowerCase();
+
+      // Totals per option, and saved for the next visit's loading count.
+      const tally = tallyProducts(products, (product, key) => product.fields[key]);
+      paintOptionCounts(tally);
+      try {
+        const counts = { total: products.length, at: data.generatedAt };
+        Object.entries(tally).forEach(([key, map]) => (counts[key] = Object.fromEntries(map)));
+        localStorage.setItem(COUNTS_KEY, JSON.stringify(counts));
+      } catch (error) {
+        // Storage blocked: next visit just shows "Loading products…".
+      }
+
+      const searchFields = SEARCH_FIELD.split(',').map((s) => s.trim());
+      // Finsweet's fuzzy "equal": fuzzysort.single(term, value).score >= 35 / 100, both lower case.
+      function matchesSearch(product, term) {
+        const fuzzy = window.fuzzysort;
+        return searchFields.some((key) => {
+          const value = lower(product, key);
+          if (!value) return false;
+          if (!fuzzy) return value.includes(term);
+          product.prepared[key] = product.prepared[key] || fuzzy.prepare(value);
+          const result = fuzzy.single(term, product.prepared[key]);
+          return Boolean(result) && result.score >= 0.35;
+        });
+      }
+
+      const filterInputs = () =>
+        [...section.querySelectorAll('.filters_bar [fs-list-field] input[type="checkbox"], .filters_bar input[type="checkbox"][fs-list-field]')].filter(
+          (input) => !input.closest('[data-support-hidden]'),
+        );
+      // Ticked boxes grouped by field, in page order: [{ field, op, values, inputs }].
+      function readConditions() {
+        const groups = new Map();
+        filterInputs().forEach((input) => {
+          if (!input.checked) return;
+          const holder = input.closest('[fs-list-field]') || input;
+          const field = holder.getAttribute('fs-list-field');
+          if (!groups.has(field)) groups.set(field, { field, op: holder.getAttribute('fs-list-operator') || 'equal', values: [], inputs: [] });
+          const group = groups.get(field);
+          group.values.push(input.getAttribute('fs-list-value') || 'true');
+          group.inputs.push(input);
+        });
+        return [...groups.values()];
+      }
+
+      function sortProducts(list, sortValue) {
+        const match = /^(.+)-(asc|desc)$/.exec(sortValue || '');
+        if (!match) return list;
+        const [, key, dir] = match;
+        const sign = dir === 'asc' ? 1 : -1;
+        const isNumber = numberFields.has(key);
+        // Empty values go last either way (as in Finsweet); ties keep the page's order.
+        return [...list].sort((a, b) => {
+          const x = String(a.fields[key] ?? '').trim();
+          const y = String(b.fields[key] ?? '').trim();
+          if (!x || !y) return !x && !y ? a.order - b.order : !x ? 1 : -1;
+          if (isNumber) {
+            const nx = parseFloat(x);
+            const ny = parseFloat(y);
+            if (isNaN(nx) || isNaN(ny)) return isNaN(nx) && isNaN(ny) ? a.order - b.order : isNaN(nx) ? 1 : -1;
+            return (nx - ny) * sign || a.order - b.order;
+          }
+          return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) * sign || a.order - b.order;
+        });
+      }
+
+      const template = document.createElement('template');
+      function cardFor(product) {
+        if (!product.el) {
+          template.innerHTML = product.html;
+          product.el = template.content.firstElementChild;
+          // Grey behind each image until it arrives (image-wrap keeps its square).
+          const img = product.el.querySelector('.product-card_image');
+          const wrap = img?.closest('.product-card_image-wrap');
+          if (img && wrap && !img.complete) {
+            wrap.classList.add('is-img-pending');
+            const loaded = () => wrap.classList.remove('is-img-pending');
+            img.addEventListener('load', loaded, { once: true });
+            img.addEventListener('error', loaded, { once: true });
+          }
+        }
+        return product.el;
+      }
+
+      let results = [];
+      let shown = 0;
+      const fmt = (n) => n.toLocaleString('en-IE');
+      function paintCounts() {
+        if (visibleEl) visibleEl.textContent = fmt(shown);
+        if (resultsEl) resultsEl.textContent = fmt(results.length);
+        if (nextButton) {
+          const more = shown < results.length;
+          nextButton.style.display = more ? '' : 'none';
+          nextButton.setAttribute('aria-hidden', String(!more));
+          nextButton.tabIndex = more ? 0 : -1;
+        }
+        listEl.style.display = results.length ? '' : 'none';
+        emptyEl.style.display = results.length ? 'none' : '';
+      }
+      function paintNewCards(cards) {
+        cards.forEach((card) => card.querySelectorAll('.fav-button').forEach(paintHeart));
+      }
+
+      function paintTags(conditions, term) {
+        if (!tagsBox || !tagTemplate) return;
+        tagSources.clear();
+        const tags = [];
+        const addTag = (text, source) => {
+          const tag = tagTemplate.cloneNode(true);
+          const value = tag.querySelector('[fs-list-element="tag-value"]') || tag.querySelector('span');
+          if (value) value.textContent = text;
+          tagSources.set(tag, source);
+          tags.push(tag);
+        };
+        if (term) addTag(searchInput.value.trim(), 'search');
+        conditions.forEach((group) => group.inputs.forEach((input) => addTag(input.getAttribute('fs-list-tagvalue') || input.closest('label')?.textContent.trim() || '', input)));
+        tagsBox.replaceChildren(...tags);
+        // Like Finsweet: the box leaves the page while there are no chips.
+        if (tags.length && !tagsBox.isConnected) tagsParent.insertBefore(tagsBox, tagsAnchor && tagsAnchor.parentNode === tagsParent ? tagsAnchor : null);
+        else if (!tags.length && tagsBox.isConnected) tagsBox.remove();
+      }
+
+      function writeUrl(conditions, term, sortValue) {
+        const params = new URLSearchParams(location.search);
+        [...params.keys()].filter((key) => /_(contain|equal)$/.test(key) || /^sort_/.test(key)).forEach((key) => params.delete(key));
+        if (term) params.set(`${SEARCH_FIELD}_equal`, searchInput.value.trim());
+        conditions.forEach((group) => params.set(`${group.field}_${group.op}`, JSON.stringify(group.values)));
+        const sort = /^(.+)-(asc|desc)$/.exec(sortValue || '');
+        if (sort && sortValue !== 'rank-desc') params.set(`sort_${sort[1]}`, sort[2]);
+        const query = params.toString();
+        const next = location.pathname + (query ? `?${query}` : '') + location.hash;
+        if (next !== location.pathname + location.search + location.hash) window.history.replaceState(window.history.state, '', next);
+      }
+
+      // Filter, sort, show the first page.
+      function apply() {
+        const conditions = readConditions();
+        const term = (searchInput?.value || '').trim().toLowerCase();
+        const sortValue = sortSelect?.value || 'rank-desc';
+        const matching = products.filter((product) => {
+          for (const group of conditions) {
+            const value = lower(product, group.field);
+            const values = group.values.map((v) => v.toLowerCase());
+            const ok = group.op === 'contain' ? values.some((v) => value.includes(v)) : values.some((v) => value === v);
+            if (!ok) return false;
+          }
+          return !term || matchesSearch(product, term);
+        });
+        results = sortProducts(matching, sortValue);
+        shown = Math.min(PAGE_SIZE, results.length);
+        const cards = results.slice(0, shown).map(cardFor);
+        listEl.replaceChildren(...cards);
+        paintNewCards(cards);
+        paintCounts();
+        paintTags(conditions, term);
+        writeUrl(conditions, term, sortValue);
+      }
+      let applyTimer;
+      const applySoon = (delay = 0) => {
+        clearTimeout(applyTimer);
+        applyTimer = setTimeout(apply, delay);
+      };
+
+      // "Load more": the next 48, added under the ones already showing.
+      nextButton?.addEventListener('click', (e) => {
+        e.preventDefault();
+        const next = results.slice(shown, shown + PAGE_SIZE).map(cardFor);
+        shown += next.length;
+        listEl.append(...next);
+        paintNewCards(next);
+        paintCounts();
+      });
+
+      const filterBar = section.querySelector('.filters_bar');
+      filterBar?.addEventListener('change', (e) => {
+        if (e.target === sortSelect || filterInputs().includes(e.target)) applySoon();
+      });
+      searchInput?.addEventListener('input', () => applySoon(200));
+      // The filter form must never submit (Enter in the search box).
+      filterBar?.closest('form')?.addEventListener('submit', (e) => e.preventDefault());
+      section.addEventListener('click', (e) => {
+        const clear = e.target.closest('[fs-list-element="clear"]');
+        const remove = e.target.closest('[fs-list-element="tag-remove"]');
+        if (clear) {
+          e.preventDefault();
+          filterInputs().forEach((input) => (input.checked = false));
+          if (searchInput) searchInput.value = '';
+          clearTimeout(applyTimer);
+          apply();
+        } else if (remove) {
+          e.preventDefault();
+          const source = tagSources.get(remove.closest('[fs-list-element="tag"]'));
+          if (source === 'search' && searchInput) {
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            clearTimeout(applyTimer);
+            apply();
+          } else if (source) {
+            source.checked = false;
+            source.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+      });
+
+      // Start from the URL: boxes, search and sort, then draw.
+      tickFiltersFromUrl(true);
+      const sortParam = [...new URLSearchParams(location.search)].find(([key]) => /^sort_/.test(key));
+      if (sortSelect && sortParam) {
+        const value = `${sortParam[0].slice(5)}-${sortParam[1]}`;
+        if ([...sortSelect.options].some((option) => option.value === value)) {
+          sortSelect.value = value;
+          sortSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      apply();
+      productsReady();
+      setTimeout(() => document.dispatchEvent(new Event('cp:filters-ready')), 0);
+    }
   }
 
   // Homepage categories are a Collection List of Categories; each card links to the
