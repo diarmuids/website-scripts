@@ -1,4 +1,4 @@
-// Last updated: 2026-12-01 14:02:55
+// Last updated: 2026-12-02 10:33:44
 
 // Chanelle Pet site script. Loaded in the site footer before Finsweet Attributes,
 // so anything that must exist before the List solution starts runs at top level.
@@ -909,6 +909,57 @@
     });
   }
 
+  // -------------------------------------------------------
+  // PRODUCT SUPPORT PAGE (/product-support, section[data-product-support])
+  // -------------------------------------------------------
+
+  // A copy of the Products list that only shows products with a Support Video. The
+  // page decides its state from the list on load:
+  // - No video products: Webflow publishes the list's native Empty State (the
+  //   "Set-up videos are on the way" card), and the search bar, count and pager are hidden.
+  // - Video products: search and Category stay; Sort goes (there's no ranking to sort
+  //   by), the count reads "Showing 12 set-up videos", Category only offers categories
+  //   that have videos, and an empty search shows the one-line [data-support-no-results].
+  // Runs before Finsweet loads, so the sort control is gone before List reads the page.
+  const supportSection = document.querySelector('[data-product-support]');
+  const supportNoResults = supportSection?.querySelector('[data-support-no-results]');
+  if (supportNoResults) supportNoResults.style.display = 'none';
+  if (supportSection) {
+    const hasVideos = Boolean(supportSection.querySelector('[fs-list-element="list"] .w-dyn-item'));
+    supportSection.dataset.supportState = hasVideos ? 'videos' : 'empty';
+    if (!hasVideos) {
+      supportSection.querySelectorAll('.filters_mobile-bar, .products_filters, .filters_count, .pagination_component').forEach((el) => {
+        el.style.display = 'none';
+      });
+    } else {
+      supportSection.querySelectorAll('.filters_sort').forEach((el) => el.remove());
+      supportSection.querySelectorAll('.filters_sort-select').forEach((el) => (el.closest('.w-embed') || el).remove());
+      supportSection.querySelectorAll('.filters_drawer-foot .button > div:first-child').forEach((el) => {
+        if (/show products/i.test(el.textContent)) el.textContent = 'Show videos';
+      });
+      // "Showing <results> set-up videos": the visible count stays (hidden) for the pager line.
+      const countEl = supportSection.querySelector('.filters_count');
+      const results = countEl?.querySelector('[fs-list-element="results-count"]');
+      const visible = countEl?.querySelector('[fs-list-element="visible-count"]');
+      if (countEl && results) {
+        const noun = document.createElement('span');
+        countEl.replaceChildren('Showing ', results, ' ', noun);
+        if (visible) {
+          visible.style.display = 'none';
+          countEl.append(visible);
+        }
+        const sync = () => {
+          const n = Number(results.textContent.replace(/[^0-9]/g, '')) || 0;
+          noun.textContent = n === 1 ? 'set-up video' : 'set-up videos';
+          if (supportNoResults) supportNoResults.style.display = n ? 'none' : '';
+        };
+        new MutationObserver(sync).observe(results, { childList: true, characterData: true, subtree: true });
+        sync();
+      }
+    }
+  }
+  const isSupportPage = supportSection?.dataset.supportState === 'videos';
+
   if (document.querySelector('[fs-list-element="list"]')) {
     addDropdownFields();
     flattenCheckboxes();
@@ -952,6 +1003,12 @@
               row.appendChild(badge);
             }
             badge.textContent = (counts.get(value) || 0).toLocaleString('en-IE');
+            // Product support: only offer categories that have set-up videos.
+            if (isSupportPage && !counts.get(value)) {
+              const item = row.closest('.w-dyn-item') || row;
+              item.style.display = 'none';
+              item.dataset.supportHidden = 'true';
+            }
           });
         });
         // Filters restored from the URL (a reload, or a ?pet=dog link) are ticked by
@@ -989,6 +1046,8 @@
         const shown = num(visibleEl);
         const total = num(resultsEl);
         line.textContent = total ? `Showing ${shown.toLocaleString('en-IE')} of ${total.toLocaleString('en-IE')} products` : '';
+        // Product support: only while there are more to load (the header has the count).
+        if (isSupportPage) line.textContent = total > shown ? `Showing ${shown} of ${total} set-up videos` : '';
         const label = pager.querySelector('.w-pagination-next > div');
         const left = total - shown;
         if (label && left > 0) label.textContent = `Load ${Math.min(pageSize, left)} more`;
@@ -1422,7 +1481,8 @@
     return search && getComputedStyle(search).display !== 'none' ? search : null;
   }
   function rowsOf(dropdown) {
-    return [...dropdown.querySelectorAll('.filters_checkbox')];
+    // Rows hidden for good (product support's empty categories) never count as options.
+    return [...dropdown.querySelectorAll('.filters_checkbox')].filter((row) => !row.closest('[data-support-hidden]'));
   }
   function shownRows(dropdown) {
     return rowsOf(dropdown).filter((row) => row.style.display !== 'none');
